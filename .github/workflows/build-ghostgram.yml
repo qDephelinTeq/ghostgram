@@ -8,15 +8,13 @@ on:
         type: boolean
         default: true
       api_id:
-        description: "Telegram api_id (optional, defaults to appstore-configuration.json)"
+        description: "Your api_id from my.telegram.org (required — do not use Telegram's 8)"
         type: string
-        required: false
-        default: ""
+        required: true
       api_hash:
-        description: "Telegram api_hash (optional, defaults to appstore-configuration.json)"
+        description: "Your api_hash from my.telegram.org (required)"
         type: string
-        required: false
-        default: ""
+        required: true
 
 jobs:
   build:
@@ -62,7 +60,19 @@ jobs:
           INPUT_API_ID: ${{ inputs.api_id }}
           INPUT_API_HASH: ${{ inputs.api_hash }}
         run: |
-          python3 -c 'import json, os; cfg = json.load(open("build-system/appstore-configuration.json", encoding="utf-8")); aid = os.environ.get("INPUT_API_ID", "").strip(); ah = os.environ.get("INPUT_API_HASH", "").strip(); cfg.update({"api_id": aid, "api_hash": ah} if (aid and ah) else {}); json.dump(cfg, open("build-system/ghostgram-configuration.json", "w", encoding="utf-8"), indent=2)'
+          python3 -c '
+          import json, os, sys
+          aid = os.environ.get("INPUT_API_ID", "").strip()
+          ah = os.environ.get("INPUT_API_HASH", "").strip()
+          if not aid.isdecimal() or not ah:
+              print("ERROR: pass your own numeric api_id and api_hash from my.telegram.org", file=sys.stderr)
+              sys.exit(1)
+          # Keep Telegram's bundle id/team: the repo fake-codesigning profiles are issued for
+          # C67CF9S4VU.ph.telegra.Telegraph only. A free Apple ID re-signs the IPA anyway.
+          cfg = json.load(open("build-system/appstore-configuration.json", encoding="utf-8"))
+          cfg.update(api_id=aid, api_hash=ah, is_appstore_build="false", appstore_id="0", premium_iap_product_id="", enable_siri=False, enable_icloud=False)
+          json.dump(cfg, open("build-system/ghostgram-configuration.json", "w", encoding="utf-8"), indent=2)
+          '
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
 
           # Refresh ExpirationDate on repo's fake-codesigning profiles (expired 2026-10-30) using SelfSigned.p12

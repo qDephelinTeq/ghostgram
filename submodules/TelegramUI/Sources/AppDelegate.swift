@@ -566,7 +566,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        var maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        if maybeAppGroupUrl == nil {
+            // Sideloaded builds signed with a free Apple ID have no App Groups entitlement, so
+            // containerURL returns nil. Use a local container instead of leaving the app with no UI
+            // at all (the old `guard` below just returned, which looked like a black screen).
+            // Extensions have their own sandboxes and do not share this directory in that mode.
+            if let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                let localContainer = applicationSupport.appendingPathComponent("telegram-local-container", isDirectory: true)
+                try? FileManager.default.createDirectory(at: localContainer, withIntermediateDirectories: true, attributes: nil)
+                maybeAppGroupUrl = localContainer
+            }
+        }
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
