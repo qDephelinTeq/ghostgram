@@ -57,13 +57,25 @@ jobs:
         if: ${{ inputs.build_vpn_core }}
         run: Ghostgram/Features/Vless/Core/build-core.sh
 
-      - name: Prepare config and fake codesigning
+      - name: Prepare config, certs, and refresh fake profiles
         env:
           INPUT_API_ID: ${{ inputs.api_id }}
           INPUT_API_HASH: ${{ inputs.api_hash }}
         run: |
           python3 -c 'import json, os; cfg = json.load(open("build-system/appstore-configuration.json", encoding="utf-8")); aid = os.environ.get("INPUT_API_ID", "").strip(); ah = os.environ.get("INPUT_API_HASH", "").strip(); cfg.update({"api_id": aid, "api_hash": ah} if (aid and ah) else {}); json.dump(cfg, open("build-system/ghostgram-configuration.json", "w", encoding="utf-8"), indent=2)'
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+          # Refresh ExpirationDate on repo's fake-codesigning profiles (expired 2026-10-30) using SelfSigned.p12
+          SIGNING_ID="Apple Distribution: Telegram FZ-LLC (C67CF9S4VU)"
+          for p in build-system/fake-codesigning/profiles/*.mobileprovision; do
+            echo "Refreshing $p"
+            security cms -D -i "$p" -o /tmp/profile.plist
+            plutil -replace ExpirationDate -date 2030-10-29T00:00:00Z /tmp/profile.plist
+            plutil -remove DER-Encoded-Profile /tmp/profile.plist 2>/dev/null || true
+            security cms -S -k temp.keychain -N "$SIGNING_ID" -i /tmp/profile.plist -o "$p"
+          done
+          rm -f /tmp/profile.plist
+          security cms -D -i build-system/fake-codesigning/profiles/BroadcastUpload.mobileprovision | grep -A1 ExpirationDate
 
       - name: Apply Ghostgram patches and pin Xcode
         run: GG_PATCHES_ONLY=1 build-system/GGBuild.sh
