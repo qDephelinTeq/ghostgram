@@ -1,0 +1,96 @@
+name: Build Ghostgram IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_vpn_core:
+        description: "Build VLESS/Xray VPN core (GGXrayCore)"
+        type: boolean
+        default: true
+      api_id:
+        description: "Telegram api_id (optional, defaults to appstore-configuration.json)"
+        type: string
+        required: false
+        default: ""
+      api_hash:
+        description: "Telegram api_hash (optional, defaults to appstore-configuration.json)"
+        type: string
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          df -h
+          sudo rm -rf /Applications/Xcode_27.0.app /Applications/Xcode_27.2.app || true
+          sudo rm -rf /Applications/Appium.app /Applications/Firefox.app /Applications/Google\ Chrome.app /Applications/Microsoft\ Edge.app || true
+          rm -rf ~/Library/Android ~/Library/Caches/* ~/Library/Developer/Xcode/DerivedData/* || true
+          df -h
+
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select Xcode 27.1
+        run: |
+          if [ -d "/Applications/Xcode_27.1.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          else
+            XCODE_APP=$(ls -d /Applications/Xcode*.app | head -n 1)
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Setup Go 1.26+
+        if: ${{ inputs.build_vpn_core }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: "^1.26.0"
+
+      - name: Build GGXrayCore (VLESS VPN)
+        if: ${{ inputs.build_vpn_core }}
+        run: Ghostgram/Features/Vless/Core/build-core.sh
+
+      - name: Prepare config and fake codesigning
+        env:
+          INPUT_API_ID: ${{ inputs.api_id }}
+          INPUT_API_HASH: ${{ inputs.api_hash }}
+        run: |
+          python3 -c 'import json, os; cfg = json.load(open("build-system/appstore-configuration.json", encoding="utf-8")); aid = os.environ.get("INPUT_API_ID", "").strip(); ah = os.environ.get("INPUT_API_HASH", "").strip(); cfg.update({"api_id": aid, "api_hash": ah} if (aid and ah) else {}); json.dump(cfg, open("build-system/ghostgram-configuration.json", "w", encoding="utf-8"), indent=2)'
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+      - name: Apply Ghostgram patches and pin Xcode
+        run: GG_PATCHES_ONLY=1 build-system/GGBuild.sh
+
+      - name: Build Ghostgram IPA (release_arm64)
+        run: |
+          set -o pipefail
+          OFFSET=$(cat build_number_offset)
+          COMMITS=$(git rev-list --count HEAD)
+          BUILD_NUMBER=$((COMMITS + OFFSET))
+          echo "BUILD_NUMBER=$BUILD_NUMBER"
+
+          mkdir -p build-output/ipa
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion \
+            build \
+            --configurationPath build-system/ghostgram-configuration.json \
+            --codesigningInformationPath build-system/fake-codesigning \
+            --buildNumber="$BUILD_NUMBER" \
+            --configuration=release_arm64 \
+            --outputBuildArtifactsPath build-output/ipa
+
+          mv -f build-output/ipa/Telegram.ipa build-output/ipa/Ghostgram.ipa
+          ls -lh build-output/ipa/Ghostgram.ipa
+
+      - name: Upload Ghostgram IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ghostgram-IPA
+          path: build-output/ipa/Ghostgram.ipa
+          retention-days: 14
