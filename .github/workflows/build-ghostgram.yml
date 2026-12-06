@@ -60,7 +60,7 @@ jobs:
           INPUT_API_ID: ${{ inputs.api_id }}
           INPUT_API_HASH: ${{ inputs.api_hash }}
         run: |
-          python3 -c '
+          python3 - <<'PY'
           import json, os, sys
           aid = os.environ.get("INPUT_API_ID", "").strip()
           ah = os.environ.get("INPUT_API_HASH", "").strip()
@@ -72,7 +72,7 @@ jobs:
           cfg = json.load(open("build-system/appstore-configuration.json", encoding="utf-8"))
           cfg.update(api_id=aid, api_hash=ah, is_appstore_build="false", appstore_id="0", premium_iap_product_id="", enable_siri=False, enable_icloud=False)
           json.dump(cfg, open("build-system/ghostgram-configuration.json", "w", encoding="utf-8"), indent=2)
-          '
+          PY
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
 
           # Refresh ExpirationDate on repo's fake-codesigning profiles (expired 2026-10-30) using SelfSigned.p12
